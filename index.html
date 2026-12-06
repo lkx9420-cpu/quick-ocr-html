@@ -1,0 +1,1700 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quick OCR — 快速截图文字提取</title>
+  <style>
+    :root {
+      --bg: #0d1017;
+      --surface: #151a24;
+      --surface-2: #1c2331;
+      --surface-3: #232c3d;
+      --border: #2a3447;
+      --border-strong: #3a4760;
+      --text: #e6ecf5;
+      --text-muted: #93a1b8;
+      --text-dim: #66758f;
+      --accent: #38bdf8;
+      --accent-hover: #5ccbff;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 20px 22px 28px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #38bdf8 0%, #6366f1 100%);
+      display: grid;
+      place-items: center;
+      color: #08101c;
+      font-weight: 800;
+      font-size: 15px;
+      letter-spacing: -0.5px;
+      box-shadow: 0 4px 16px rgba(56, 189, 248, 0.25);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .engine-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--text-muted);
+      max-width: 100%;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warn);
+      flex-shrink: 0;
+    }
+
+    .engine-pill.ready .status-dot {
+      background: var(--success);
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+    }
+
+    .engine-pill.busy .status-dot {
+      background: var(--accent);
+      animation: pulse 1s infinite ease-in-out;
+    }
+
+    .engine-pill.error .status-dot {
+      background: var(--danger);
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.8); }
+    }
+
+    /* Progress bar */
+    .progress-track {
+      height: 3px;
+      width: 100%;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .progress-track.active {
+      opacity: 1;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #818cf8);
+      border-radius: 999px;
+      transition: width 0.16s ease;
+    }
+
+    /* Main Grid */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 16px;
+      flex: 1;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 500;
+      background: var(--surface-2);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+    }
+
+    .badge.accent {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.28);
+    }
+
+    /* Drop zone */
+    .drop-zone {
+      position: relative;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: rgba(28, 35, 49, 0.45);
+      padding: 22px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.18s ease, background 0.18s ease;
+      user-select: none;
+    }
+
+    .drop-zone:hover,
+    .drop-zone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .drop-zone-main {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    .drop-zone-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 1px 6px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+      background: var(--surface-3);
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      border-radius: 5px;
+      color: var(--text);
+      margin: 0 2px;
+    }
+
+    /* Controls */
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+    }
+
+    .toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+
+    .toggle input {
+      appearance: none;
+      width: 32px;
+      height: 18px;
+      border-radius: 999px;
+      background: var(--surface-3);
+      border: 1px solid var(--border-strong);
+      position: relative;
+      cursor: pointer;
+      transition: background 0.18s ease, border-color 0.18s ease;
+      flex-shrink: 0;
+    }
+
+    .toggle input::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      transition: transform 0.18s ease, background 0.18s ease;
+    }
+
+    .toggle input:checked {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+
+    .toggle input:checked::after {
+      transform: translateX(14px);
+      background: var(--accent);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-3);
+      border-color: #4f6180;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #071320;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-muted);
+      padding: 5px 8px;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: transparent;
+    }
+
+    .btn-danger-ghost:hover:not(:disabled) {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    /* Preview comparison */
+    .preview-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 560px) {
+      .preview-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .preview-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .preview-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .preview-stage {
+      height: 170px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background:
+        repeating-conic-gradient(#171d29 0% 25%, #121722 0% 50%) 50% / 16px 16px;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      padding: 8px;
+    }
+
+    .preview-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      border-radius: 4px;
+      display: none;
+    }
+
+    .preview-stage img.visible {
+      display: block;
+    }
+
+    .preview-empty {
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+
+    .preprocess-meta {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 22px;
+    }
+
+    /* Result area */
+    .result-textarea {
+      width: 100%;
+      min-height: 168px;
+      resize: vertical;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: #0c1018;
+      color: var(--text);
+      padding: 12px 13px;
+      font-family: "Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace;
+      font-size: 14.5px;
+      line-height: 1.65;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .result-textarea:focus {
+      border-color: var(--accent);
+    }
+
+    .result-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+
+    .result-stats {
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .result-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* History */
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 360px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .history-list::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .history-list::-webkit-scrollbar-thumb {
+      background: var(--border-strong);
+      border-radius: 999px;
+    }
+
+    .history-empty {
+      padding: 26px 12px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--text-dim);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .history-item {
+      display: grid;
+      grid-template-columns: 56px 1fr auto;
+      gap: 10px;
+      align-items: center;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .history-item:hover {
+      border-color: var(--border-strong);
+      background: #202838;
+    }
+
+    .history-thumb {
+      width: 56px;
+      height: 38px;
+      border-radius: 5px;
+      background: #0c1018;
+      border: 1px solid var(--border);
+      object-fit: contain;
+      display: block;
+    }
+
+    .history-body {
+      min-width: 0;
+      cursor: pointer;
+    }
+
+    .history-text {
+      font-family: Consolas, "Microsoft YaHei", monospace;
+      font-size: 13px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .history-meta {
+      font-size: 11.5px;
+      color: var(--text-dim);
+      margin-top: 2px;
+    }
+
+    .history-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      padding: 10px 15px;
+      border-radius: var(--radius-sm);
+      background: #1b2434;
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 999;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .toast.success {
+      border-color: rgba(52, 211, 153, 0.5);
+      color: #b7f7dc;
+    }
+
+    .toast.warn {
+      border-color: rgba(251, 191, 36, 0.5);
+      color: #fde68a;
+    }
+
+    .toast.error {
+      border-color: rgba(248, 113, 113, 0.5);
+      color: #fecaca;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-icon">OCR</div>
+        <div>
+          <div class="brand-title">Quick OCR</div>
+          <div class="brand-sub">浏览器原生 PaddleOCR (PP-OCRv4) · 纯本地推理 · 深色游戏字增强</div>
+        </div>
+      </div>
+      <div id="enginePill" class="engine-pill busy">
+        <span class="status-dot"></span>
+        <span id="engineStatusText">正在初始化 PP-OCRv4 引擎…</span>
+      </div>
+    </header>
+
+    <div id="progressTrack" class="progress-track active">
+      <div id="progressFill" class="progress-fill"></div>
+    </div>
+
+    <main class="workspace">
+      <!-- Left Column: Input + Preview -->
+      <section class="col">
+        <div class="card">
+          <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="粘贴、拖拽或选择图片">
+            <div class="drop-zone-main">
+              直接按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图
+            </div>
+            <div class="drop-zone-sub">
+              或将图片拖拽到这里 / 点击选择本地图片（支持 PNG、JPG、WebP、BMP）
+            </div>
+            <input id="fileInput" class="sr-only" type="file" accept="image/*" />
+          </div>
+
+          <div class="controls">
+            <div class="toggles">
+              <label class="toggle" title="自动检测深色背景并反色、提亮彩色字体、小图智能放大留白">
+                <input id="optEnhance" type="checkbox" checked />
+                <span>深色/彩字增强</span>
+              </label>
+              <label class="toggle" title="自动移除汉字之间多余空格，保留英文/数字空格">
+                <input id="optCleanCjk" type="checkbox" checked />
+                <span>清理中文空格</span>
+              </label>
+              <label class="toggle" title="每次识别完成后自动将结果写入剪贴板">
+                <input id="optAutoCopy" type="checkbox" checked />
+                <span>自动复制</span>
+              </label>
+            </div>
+            <button id="btnRerun" class="btn" type="button" disabled>重新识别</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">图片预处理对比</div>
+            <span id="imgSizeBadge" class="badge">等待图片</span>
+          </div>
+
+          <div class="preview-grid">
+            <div class="preview-box">
+              <div class="preview-label">
+                <span>原图</span>
+                <span id="origDimText"></span>
+              </div>
+              <div class="preview-stage">
+                <img id="origPreview" alt="原图预览" />
+                <span id="origEmpty" class="preview-empty">暂无图片</span>
+              </div>
+            </div>
+
+            <div class="preview-box">
+              <div class="preview-label">
+                <span>预处理图（送入引擎）</span>
+                <span id="procDimText"></span>
+              </div>
+              <div class="preview-stage">
+                <img id="procPreview" alt="预处理预览" />
+                <span id="procEmpty" class="preview-empty">暂无图片</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="preprocessMeta" class="preprocess-meta"></div>
+        </div>
+      </section>
+
+      <!-- Right Column: Output + History -->
+      <section class="col">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              提取结果
+              <span id="timingBadge" class="badge accent" style="display:none;"></span>
+            </div>
+            <button id="btnClearResult" class="btn btn-ghost" type="button">清空</button>
+          </div>
+
+          <textarea
+            id="resultText"
+            class="result-textarea"
+            placeholder="粘贴或拖入截图后，识别出的文字会显示在这里并自动复制到剪贴板…"
+            spellcheck="false"
+          ></textarea>
+
+          <div class="result-footer">
+            <div class="result-stats">
+              <span id="charCount">0 字</span>
+              <span id="copyStateText"></span>
+            </div>
+            <div class="result-actions">
+              <button id="btnCopy" class="btn btn-primary" type="button" disabled>复制文本</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              提取历史
+              <span id="historyCountBadge" class="badge">0</span>
+            </div>
+            <button id="btnClearHistory" class="btn btn-ghost btn-danger-ghost" type="button" disabled>清空历史</button>
+          </div>
+
+          <div id="historyList" class="history-list">
+            <div class="history-empty">还没有提取记录，按 Ctrl + V 粘贴第一张截图试试。</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      /* =========================================================
+       * Configuration & State
+       * ========================================================= */
+      const CDN_BASES = [
+        'https://cdn.jsdelivr.net/npm',
+        'https://unpkg.com'
+      ];
+      const ORT_PKG = 'onnxruntime-web@1.20.1';
+      const ESEARCH_PKG = 'esearch-ocr@8.5.2';
+      const MODEL_PKG = '@gutenye/ocr-models@1.4.2';
+
+      const CACHE_NAME = 'quick-ocr-ppocrv4-v1';
+      const HISTORY_KEY = 'quick_ocr_history_v1';
+      const SETTINGS_KEY = 'quick_ocr_settings_v1';
+      const MAX_HISTORY = 30;
+
+      const state = {
+        ocrEngine: null,
+        engineReady: false,
+        engineInitPromise: null,
+        currentImage: null,
+        currentOrigUrl: '',
+        currentProcUrl: '',
+        currentRawText: '',
+        jobSeq: 0,
+        isRecognizing: false,
+        history: []
+      };
+
+      /* =========================================================
+       * DOM References
+       * ========================================================= */
+      const $ = (id) => document.getElementById(id);
+      const dom = {
+        enginePill: $('enginePill'),
+        engineStatusText: $('engineStatusText'),
+        progressTrack: $('progressTrack'),
+        progressFill: $('progressFill'),
+        dropZone: $('dropZone'),
+        fileInput: $('fileInput'),
+        optEnhance: $('optEnhance'),
+        optCleanCjk: $('optCleanCjk'),
+        optAutoCopy: $('optAutoCopy'),
+        btnRerun: $('btnRerun'),
+        imgSizeBadge: $('imgSizeBadge'),
+        origDimText: $('origDimText'),
+        procDimText: $('procDimText'),
+        origPreview: $('origPreview'),
+        procPreview: $('procPreview'),
+        origEmpty: $('origEmpty'),
+        procEmpty: $('procEmpty'),
+        preprocessMeta: $('preprocessMeta'),
+        timingBadge: $('timingBadge'),
+        btnClearResult: $('btnClearResult'),
+        resultText: $('resultText'),
+        charCount: $('charCount'),
+        copyStateText: $('copyStateText'),
+        btnCopy: $('btnCopy'),
+        historyCountBadge: $('historyCountBadge'),
+        btnClearHistory: $('btnClearHistory'),
+        historyList: $('historyList'),
+        toast: $('toast')
+      };
+
+      /* =========================================================
+       * UI Helpers (Status, Progress, Toast)
+       * ========================================================= */
+      let toastTimer = null;
+      function showToast(message, type = 'success', duration = 2200) {
+        dom.toast.textContent = message;
+        dom.toast.className = `toast ${type} show`;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          dom.toast.classList.remove('show');
+        }, duration);
+      }
+
+      function setEngineStatus(mode, text, progress = null) {
+        dom.enginePill.className = `engine-pill ${mode}`;
+        dom.engineStatusText.textContent = text;
+        if (typeof progress === 'number') {
+          dom.progressTrack.classList.add('active');
+          dom.progressFill.style.width = `${Math.max(2, Math.min(100, Math.round(progress * 100)))}%`;
+        } else {
+          dom.progressTrack.classList.remove('active');
+          dom.progressFill.style.width = '0%';
+        }
+      }
+
+      function updateResultStats() {
+        const val = dom.resultText.value;
+        dom.charCount.textContent = `${val.length} 字符`;
+        dom.btnCopy.disabled = val.length === 0;
+      }
+
+      /* =========================================================
+       * Settings Persistence (Safe on file://)
+       * ========================================================= */
+      function loadSettings() {
+        try {
+          const raw = localStorage.getItem(SETTINGS_KEY);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          if (typeof saved.enhance === 'boolean') dom.optEnhance.checked = saved.enhance;
+          if (typeof saved.cleanCjk === 'boolean') dom.optCleanCjk.checked = saved.cleanCjk;
+          if (typeof saved.autoCopy === 'boolean') dom.optAutoCopy.checked = saved.autoCopy;
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
+
+      function saveSettings() {
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+            enhance: dom.optEnhance.checked,
+            cleanCjk: dom.optCleanCjk.checked,
+            autoCopy: dom.optAutoCopy.checked
+          }));
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
+
+      /* =========================================================
+       * Clipboard Copy (Clipboard API + textarea fallback)
+       * ========================================================= */
+      async function copyTextToClipboard(text) {
+        if (!text) return false;
+        if (navigator.clipboard && window.isSecureContext) {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch {
+            // Fall through to legacy execCommand
+          }
+        }
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.top = '-9999px';
+          ta.style.left = '-9999px';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          return ok;
+        } catch {
+          return false;
+        }
+      }
+
+      /* =========================================================
+       * CJK Space Cleaner
+       * ========================================================= */
+      const CJK_RANGE = '\\u4e00-\\u9fff\\u3400-\\u4dbf\\u3000-\\u303f\\uff00-\\uffef';
+      const RE_CJK_PAIR = new RegExp(`([${CJK_RANGE}])[ \\t]+([${CJK_RANGE}])`, 'g');
+      const RE_OPEN_BRACKET_CJK = new RegExp(`([\\[\\(（【])[ \\t]+([${CJK_RANGE}])`, 'g');
+      const RE_CJK_CLOSE_BRACKET = new RegExp(`([${CJK_RANGE}])[ \\t]+([\\]\\)）】])`, 'g');
+
+      function postProcessText(rawText, shouldCleanCjk) {
+        if (!rawText) return '';
+        let lines = rawText.replace(/\r\n/g, '\n').split('\n').map((line) => line.trim());
+
+        if (shouldCleanCjk) {
+          lines = lines.map((line) => {
+            let prev;
+            let cur = line;
+            do {
+              prev = cur;
+              cur = cur.replace(RE_CJK_PAIR, '$1$2');
+            } while (cur !== prev);
+            cur = cur
+              .replace(RE_OPEN_BRACKET_CJK, '$1$2')
+              .replace(RE_CJK_CLOSE_BRACKET, '$1$2');
+            return cur;
+          });
+        }
+
+        return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      }
+
+      /* =========================================================
+       * Canvas Preprocessing (Dark/Colored Game Text Booster)
+       * ========================================================= */
+      function preprocessImage(img, enhanceEnabled) {
+        const origW = img.naturalWidth;
+        const origH = img.naturalHeight;
+        const tags = [];
+
+        // Even when enhancement is OFF, add subtle padding for very thin strips so DBNet detects cleanly
+        if (!enhanceEnabled) {
+          const pad = origH < 50 ? 20 : 0;
+          const c = document.createElement('canvas');
+          c.width = origW + pad * 2;
+          c.height = origH + pad * 2;
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          if (pad > 0) {
+            // Sample top-left pixel as fill color
+            const p = document.createElement('canvas');
+            p.width = 1;
+            p.height = 1;
+            const pctx = p.getContext('2d');
+            pctx.drawImage(img, 0, 0, 1, 1);
+            const [r, g, b] = pctx.getImageData(0, 0, 1, 1).data;
+            ctx.fillStyle = `rgb(${r},${g},${b})`;
+            ctx.fillRect(0, 0, c.width, c.height);
+          }
+          ctx.drawImage(img, pad, pad);
+          tags.push('原图直出');
+          if (pad > 0) tags.push(`+${pad}px 边缘补齐`);
+          return {
+            canvas: c,
+            dataUrl: c.toDataURL('image/png'),
+            width: c.width,
+            height: c.height,
+            tags
+          };
+        }
+
+        // 1. Analyze original image pixels to detect dark background & dynamic range
+        const probeCanvas = document.createElement('canvas');
+        probeCanvas.width = origW;
+        probeCanvas.height = origH;
+        const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+        probeCtx.drawImage(img, 0, 0);
+        const probeData = probeCtx.getImageData(0, 0, origW, origH).data;
+
+        let borderSum = 0;
+        let borderCount = 0;
+        const rim = Math.max(1, Math.min(3, Math.floor(Math.min(origW, origH) / 6)));
+        for (let y = 0; y < origH; y++) {
+          for (let x = 0; x < origW; x++) {
+            if (x < rim || x >= origW - rim || y < rim || y >= origH - rim) {
+              const i = (y * origW + x) * 4;
+              const a = probeData[i + 3];
+              if (a < 20) {
+                borderSum += 255;
+              } else {
+                const luma = 0.299 * probeData[i] + 0.587 * probeData[i + 1] + 0.114 * probeData[i + 2];
+                borderSum += luma;
+              }
+              borderCount++;
+            }
+          }
+        }
+        const avgBorderLuma = borderCount > 0 ? borderSum / borderCount : 255;
+        const isDarkBg = avgBorderLuma < 128;
+
+        let minSignal = 255;
+        let maxSignal = 0;
+        for (let i = 0; i < probeData.length; i += 4) {
+          const r = probeData[i];
+          const g = probeData[i + 1];
+          const b = probeData[i + 2];
+          const sig = isDarkBg
+            ? Math.max(r, g, b)
+            : (0.299 * r + 0.587 * g + 0.114 * b);
+          if (sig < minSignal) minSignal = sig;
+          if (sig > maxSignal) maxSignal = sig;
+        }
+
+        // 2. Smart upscale for small screenshots (PP-OCRv4 rec input height is 48px)
+        let scale = 1;
+        if (origH < 45) scale = 3;
+        else if (origH < 100) scale = 2;
+
+        const maxDim = Math.max(origW, origH);
+        if (maxDim * scale > 2200) {
+          scale = Math.max(1, Math.floor(2200 / maxDim));
+        }
+
+        const scaledW = origW * scale;
+        const scaledH = origH * scale;
+        const pad = 28;
+
+        // 3. Draw upscaled image onto padded canvas
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = scaledW + pad * 2;
+        outCanvas.height = scaledH + pad * 2;
+        const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
+
+        outCtx.fillStyle = isDarkBg ? '#000000' : '#ffffff';
+        outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+
+        outCtx.imageSmoothingEnabled = true;
+        outCtx.imageSmoothingQuality = 'high';
+        outCtx.drawImage(img, pad, pad, scaledW, scaledH);
+
+        // 4. Pixel-level contrast normalization & inversion
+        const imgData = outCtx.getImageData(0, 0, outCanvas.width, outCanvas.height);
+        const data = imgData.data;
+
+        if (isDarkBg) {
+          const low = Math.min(avgBorderLuma + 16, maxSignal - 30);
+          const high = Math.max(low + 45, maxSignal * 0.92);
+          const invSpan = 1 / Math.max(1, high - low);
+
+          for (let i = 0; i < data.length; i += 4) {
+            const val = Math.max(data[i], data[i + 1], data[i + 2]);
+            let norm = (val - low) * invSpan;
+            if (norm < 0) norm = 0;
+            else if (norm > 1) norm = 1;
+            const out = Math.round((1 - Math.pow(norm, 1.1)) * 255);
+            data[i] = out;
+            data[i + 1] = out;
+            data[i + 2] = out;
+            data[i + 3] = 255;
+          }
+          tags.push('深色自动反色', 'Max-RGB 彩字提亮');
+        } else {
+          const high = Math.max(175, avgBorderLuma - 10);
+          const low = Math.min(high - 50, minSignal + 8);
+          const invSpan = 1 / Math.max(1, high - low);
+
+          for (let i = 0; i < data.length; i += 4) {
+            const a = data[i + 3] / 255;
+            const r = data[i] * a + 255 * (1 - a);
+            const g = data[i + 1] * a + 255 * (1 - a);
+            const b = data[i + 2] * a + 255 * (1 - a);
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            let norm = (lum - low) * invSpan;
+            if (norm < 0) norm = 0;
+            else if (norm > 1) norm = 1;
+            const out = Math.round(norm * 255);
+            data[i] = out;
+            data[i + 1] = out;
+            data[i + 2] = out;
+            data[i + 3] = 255;
+          }
+          tags.push('浅色对比度增强');
+        }
+
+        outCtx.putImageData(imgData, 0, 0);
+
+        if (scale > 1) tags.push(`${scale}× 智能放大`);
+        tags.push(`+${pad}px 留白`, 'PP-OCRv4');
+
+        return {
+          canvas: outCanvas,
+          dataUrl: outCanvas.toDataURL('image/png'),
+          width: outCanvas.width,
+          height: outCanvas.height,
+          tags
+        };
+      }
+
+      function createThumbnail(img) {
+        const maxW = 112;
+        const maxH = 76;
+        const ratio = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1);
+        const w = Math.max(1, Math.round(img.naturalWidth * ratio));
+        const h = Math.max(1, Math.round(img.naturalHeight * ratio));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#0c1018';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        try {
+          return c.toDataURL('image/jpeg', 0.72);
+        } catch {
+          return '';
+        }
+      }
+
+      /* =========================================================
+       * CDN Script Loader & Cached Binary Fetcher (PP-OCRv4)
+       * ========================================================= */
+      function loadScript(src) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = src;
+          s.async = true;
+          s.onload = () => resolve();
+          s.onerror = () => {
+            s.remove();
+            reject(new Error(`加载脚本失败: ${src}`));
+          };
+          document.head.appendChild(s);
+        });
+      }
+
+      async function loadScriptFromCdns(pathSuffix, checkFn) {
+        if (checkFn()) return CDN_BASES[0];
+        let lastErr = null;
+        for (const base of CDN_BASES) {
+          try {
+            await loadScript(`${base}/${pathSuffix}`);
+            if (checkFn()) return base;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        throw lastErr || new Error(`无法加载 ${pathSuffix}`);
+      }
+
+      async function fetchCachedResource(pathSuffix, asType, onProgress) {
+        // Try Cache API when available (http/https); falls back seamlessly to browser HTTP cache on file://
+        let cache = null;
+        try {
+          if (typeof caches !== 'undefined' && window.isSecureContext) {
+            cache = await caches.open(CACHE_NAME);
+          }
+        } catch {
+          cache = null;
+        }
+
+        let lastErr = null;
+        for (const base of CDN_BASES) {
+          const url = `${base}/${pathSuffix}`;
+          try {
+            if (cache) {
+              const cached = await cache.match(url);
+              if (cached && cached.ok) {
+                if (onProgress) onProgress(1);
+                return asType === 'text' ? await cached.text() : await cached.arrayBuffer();
+              }
+            }
+
+            const resp = await fetch(url, { mode: 'cors' });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+            const total = Number(resp.headers.get('content-length')) || 0;
+            let buffer;
+
+            if (resp.body && total > 0 && onProgress) {
+              const reader = resp.body.getReader();
+              const chunks = [];
+              let received = 0;
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                chunks.push(value);
+                received += value.byteLength;
+                onProgress(Math.min(1, received / total));
+              }
+              const merged = new Uint8Array(received);
+              let offset = 0;
+              for (const chunk of chunks) {
+                merged.set(chunk, offset);
+                offset += chunk.byteLength;
+              }
+              buffer = merged.buffer;
+            } else {
+              buffer = await resp.arrayBuffer();
+              if (onProgress) onProgress(1);
+            }
+
+            if (cache) {
+              try {
+                await cache.put(url, new Response(buffer.slice(0), {
+                  headers: { 'Content-Type': asType === 'text' ? 'text/plain; charset=utf-8' : 'application/octet-stream' }
+                }));
+              } catch {
+                // Ignore cache quota/permission errors
+              }
+            }
+
+            if (asType === 'text') {
+              return new TextDecoder('utf-8').decode(buffer);
+            }
+            return buffer;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        throw lastErr || new Error(`下载资源失败: ${pathSuffix}`);
+      }
+
+      async function initEngine() {
+        if (state.engineReady && state.ocrEngine) return state.ocrEngine;
+        if (state.engineInitPromise) return state.engineInitPromise;
+
+        state.engineInitPromise = (async () => {
+          setEngineStatus('busy', '加载 ONNX Runtime…', 0.05);
+          const ortBase = await loadScriptFromCdns(
+            `${ORT_PKG}/dist/ort.min.js`,
+            () => Boolean(window.ort)
+          );
+
+          // Single-thread WASM works cleanly on file:// and http:// without COOP/COEP headers
+          window.ort.env.wasm.wasmPaths = `${ortBase}/${ORT_PKG}/dist/`;
+          window.ort.env.wasm.numThreads = 1;
+
+          setEngineStatus('busy', '加载 OCR 核心模块…', 0.12);
+          let ocrLib = null;
+          let importErr = null;
+          for (const base of CDN_BASES) {
+            try {
+              ocrLib = await import(`${base}/${ESEARCH_PKG}/dist/esearch-ocr.js`);
+              if (ocrLib && typeof ocrLib.init === 'function') break;
+            } catch (err) {
+              importErr = err;
+            }
+          }
+          if (!ocrLib || typeof ocrLib.init !== 'function') {
+            throw importErr || new Error('无法加载 esearch-ocr 模块');
+          }
+
+          // Download PP-OCRv4 models with smooth combined progress
+          let detProg = 0;
+          let recProg = 0;
+          const updateModelProgress = () => {
+            // det ~4.7MB (30%), rec ~10.8MB (70%)
+            const combined = 0.15 + (detProg * 0.30 + recProg * 0.70) * 0.72;
+            const pct = Math.round((detProg * 0.30 + recProg * 0.70) * 100);
+            setEngineStatus('busy', `下载 PP-OCRv4 模型 ${pct}%…`, combined);
+          };
+          updateModelProgress();
+
+          const [detBuf, recBuf, dicText] = await Promise.all([
+            fetchCachedResource(`${MODEL_PKG}/assets/ch_PP-OCRv4_det_infer.onnx`, 'arrayBuffer', (p) => {
+              detProg = p;
+              updateModelProgress();
+            }),
+            fetchCachedResource(`${MODEL_PKG}/assets/ch_PP-OCRv4_rec_infer.onnx`, 'arrayBuffer', (p) => {
+              recProg = p;
+              updateModelProgress();
+            }),
+            fetchCachedResource(`${MODEL_PKG}/assets/ppocr_keys_v1.txt`, 'text')
+          ]);
+
+          setEngineStatus('busy', '初始化本地推理会话…', 0.92);
+
+          // Pass ArrayBuffer directly (avoids SharedArrayBuffer instanceof check in esearch-ocr)
+          const engine = await ocrLib.init({
+            ort: window.ort,
+            ortOption: { executionProviders: ['wasm'] },
+            det: {
+              input: detBuf
+            },
+            rec: {
+              input: recBuf,
+              decodeDic: dicText,
+              optimize: { space: true }
+            }
+          });
+
+          state.ocrEngine = engine;
+          state.engineReady = true;
+          setEngineStatus('ready', '引擎就绪（PP-OCRv4 本地）');
+          return engine;
+        })().catch((err) => {
+          state.engineInitPromise = null;
+          console.error('Engine init failed:', err);
+          setEngineStatus('error', `引擎加载失败：${err.message || err}`);
+          showToast('PP-OCRv4 模型加载失败，请检查网络后刷新重试', 'error', 4500);
+          throw err;
+        });
+
+        return state.engineInitPromise;
+      }
+
+      /* =========================================================
+       * History Store & Rendering
+       * ========================================================= */
+      function loadHistory() {
+        try {
+          const raw = localStorage.getItem(HISTORY_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) state.history = parsed.slice(0, MAX_HISTORY);
+          }
+        } catch {
+          state.history = [];
+        }
+        renderHistory();
+      }
+
+      function saveHistory() {
+        try {
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history.slice(0, MAX_HISTORY)));
+        } catch {
+          try {
+            const trimmed = state.history.slice(0, 15).map((item) => ({ ...item, thumb: '' }));
+            localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+          } catch {
+            // Keep in-memory only
+          }
+        }
+      }
+
+      function addHistoryEntry({ text, rawText, thumb, durationMs }) {
+        if (!text) return;
+        const entry = {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          text,
+          rawText,
+          thumb,
+          durationMs,
+          time: Date.now()
+        };
+        if (state.history.length > 0 && state.history[0].text === text) {
+          state.history[0] = { ...entry };
+        } else {
+          state.history.unshift(entry);
+          if (state.history.length > MAX_HISTORY) state.history.length = MAX_HISTORY;
+        }
+        saveHistory();
+        renderHistory();
+      }
+
+      function formatClockTime(ts) {
+        const d = new Date(ts);
+        const pad2 = (n) => String(n).padStart(2, '0');
+        return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+      }
+
+      function escapeHtml(str) {
+        return str
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function renderHistory() {
+        dom.historyCountBadge.textContent = String(state.history.length);
+        dom.btnClearHistory.disabled = state.history.length === 0;
+
+        if (state.history.length === 0) {
+          dom.historyList.innerHTML =
+            '<div class="history-empty">还没有提取记录，按 Ctrl + V 粘贴第一张截图试试。</div>';
+          return;
+        }
+
+        dom.historyList.innerHTML = state.history.map((item) => {
+          const singleLinePreview = item.text.replace(/\s+/g, ' ').trim();
+          const thumbHtml = item.thumb
+            ? `<img class="history-thumb" src="${item.thumb}" alt="缩略图" />`
+            : `<div class="history-thumb" style="display:grid;place-items:center;font-size:10px;color:#66758f;">IMG</div>`;
+          const dur = item.durationMs ? ` · ${(item.durationMs / 1000).toFixed(2)}s` : '';
+          return `
+            <div class="history-item" data-id="${item.id}">
+              ${thumbHtml}
+              <div class="history-body" data-action="load" title="点击回填到上方文本框">
+                <div class="history-text">${escapeHtml(singleLinePreview)}</div>
+                <div class="history-meta">${formatClockTime(item.time)}${dur} · ${item.text.length} 字</div>
+              </div>
+              <div class="history-actions">
+                <button class="btn btn-ghost" type="button" data-action="copy" title="复制此条">复制</button>
+                <button class="btn btn-ghost btn-danger-ghost" type="button" data-action="delete" title="删除">×</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      /* =========================================================
+       * Core Recognition Pipeline
+       * ========================================================= */
+      function renderPreviews(origUrl, origW, origH, procResult) {
+        dom.origPreview.src = origUrl;
+        dom.origPreview.classList.add('visible');
+        dom.origEmpty.style.display = 'none';
+        dom.origDimText.textContent = `${origW} × ${origH}`;
+
+        dom.procPreview.src = procResult.dataUrl;
+        dom.procPreview.classList.add('visible');
+        dom.procEmpty.style.display = 'none';
+        dom.procDimText.textContent = `${procResult.width} × ${procResult.height}`;
+
+        dom.imgSizeBadge.textContent = `${origW} × ${origH}`;
+        dom.preprocessMeta.innerHTML = procResult.tags
+          .map((t) => `<span class="badge">${escapeHtml(t)}</span>`)
+          .join('');
+      }
+
+      function extractTextFromResult(result) {
+        if (!result) return '';
+        if (Array.isArray(result.parragraphs) && result.parragraphs.length > 0) {
+          return result.parragraphs.map((item) => item.text).join('\n');
+        }
+        if (Array.isArray(result.src) && result.src.length > 0) {
+          return result.src.map((item) => item.text).join('\n');
+        }
+        return '';
+      }
+
+      async function runOcrOnCurrentImage() {
+        if (!state.currentImage) return;
+
+        const jobId = ++state.jobSeq;
+        const img = state.currentImage;
+
+        // 1. Preprocess immediately for instant visual feedback
+        const proc = preprocessImage(img, dom.optEnhance.checked);
+        state.currentProcUrl = proc.dataUrl;
+        renderPreviews(state.currentOrigUrl, img.naturalWidth, img.naturalHeight, proc);
+
+        dom.btnRerun.disabled = true;
+        dom.copyStateText.textContent = '';
+        state.isRecognizing = true;
+        const t0 = performance.now();
+
+        try {
+          const engine = await initEngine();
+          if (jobId !== state.jobSeq) return;
+
+          setEngineStatus('busy', 'PP-OCRv4 正在识别…', 0.45);
+          // Yield a frame so the progress UI paints before synchronous WASM work
+          await new Promise((r) => requestAnimationFrame(r));
+
+          const result = await engine.ocr(proc.canvas);
+          if (jobId !== state.jobSeq) return;
+
+          const durationMs = Math.round(performance.now() - t0);
+          state.currentRawText = extractTextFromResult(result);
+          const finalText = postProcessText(state.currentRawText, dom.optCleanCjk.checked);
+
+          dom.resultText.value = finalText;
+          updateResultStats();
+          dom.timingBadge.textContent = `${(durationMs / 1000).toFixed(2)}s`;
+          dom.timingBadge.style.display = 'inline-flex';
+
+          if (finalText) {
+            addHistoryEntry({
+              text: finalText,
+              rawText: state.currentRawText,
+              thumb: createThumbnail(img),
+              durationMs
+            });
+
+            if (dom.optAutoCopy.checked) {
+              const copied = await copyTextToClipboard(finalText);
+              if (copied) {
+                dom.copyStateText.textContent = '✓ 已自动复制';
+                dom.copyStateText.style.color = 'var(--success)';
+                showToast('提取完成，已自动复制到剪贴板', 'success');
+              } else {
+                dom.copyStateText.textContent = '浏览器限制自动复制，请点右侧复制按钮';
+                dom.copyStateText.style.color = 'var(--warn)';
+                showToast('提取完成（请点「复制文本」）', 'warn');
+              }
+            } else {
+              showToast('提取完成', 'success');
+            }
+          } else {
+            dom.copyStateText.textContent = '未识别到文字，可尝试切换「深色/彩字增强」';
+            dom.copyStateText.style.color = 'var(--warn)';
+            showToast('未识别到明显文字', 'warn');
+          }
+
+          setEngineStatus('ready', '引擎就绪（PP-OCRv4 本地）');
+        } catch (err) {
+          if (jobId !== state.jobSeq) return;
+          console.error('OCR failed:', err);
+          setEngineStatus('error', '识别出错');
+          showToast(`识别失败：${err.message || err}`, 'error', 3500);
+        } finally {
+          if (jobId === state.jobSeq) {
+            state.isRecognizing = false;
+            dom.btnRerun.disabled = !state.currentImage;
+          }
+        }
+      }
+
+      function loadImageFromBlob(blob) {
+        if (!blob || !blob.type.startsWith('image/')) {
+          showToast('请提供有效的图片文件或截图', 'warn');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = reader.result;
+          const img = new Image();
+          img.onload = () => {
+            state.currentImage = img;
+            state.currentOrigUrl = dataUrl;
+            dom.btnRerun.disabled = false;
+            runOcrOnCurrentImage();
+          };
+          img.onerror = () => showToast('图片解码失败', 'error');
+          img.src = dataUrl;
+        };
+        reader.onerror = () => showToast('读取图片失败', 'error');
+        reader.readAsDataURL(blob);
+      }
+
+      /* =========================================================
+       * Event Listeners
+       * ========================================================= */
+      window.addEventListener('paste', (e) => {
+        const items = e.clipboardData && e.clipboardData.items;
+        if (!items) return;
+        for (const item of items) {
+          if (item.type && item.type.startsWith('image/')) {
+            e.preventDefault();
+            const blob = item.getAsFile();
+            if (blob) loadImageFromBlob(blob);
+            return;
+          }
+        }
+      });
+
+      dom.dropZone.addEventListener('click', () => dom.fileInput.click());
+      dom.dropZone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          dom.fileInput.click();
+        }
+      });
+
+      dom.fileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) loadImageFromBlob(file);
+        e.target.value = '';
+      });
+
+      let dragDepth = 0;
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragDepth++;
+        dom.dropZone.classList.add('dragover');
+      });
+      window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dom.dropZone.classList.remove('dragover');
+      });
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        dom.dropZone.classList.remove('dragover');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) loadImageFromBlob(file);
+      });
+
+      dom.optEnhance.addEventListener('change', () => {
+        saveSettings();
+        if (state.currentImage) runOcrOnCurrentImage();
+      });
+
+      dom.optCleanCjk.addEventListener('change', () => {
+        saveSettings();
+        if (state.currentRawText) {
+          const updated = postProcessText(state.currentRawText, dom.optCleanCjk.checked);
+          dom.resultText.value = updated;
+          updateResultStats();
+        }
+      });
+
+      dom.optAutoCopy.addEventListener('change', saveSettings);
+
+      dom.btnRerun.addEventListener('click', () => {
+        if (state.currentImage) runOcrOnCurrentImage();
+      });
+
+      dom.resultText.addEventListener('input', updateResultStats);
+
+      dom.btnCopy.addEventListener('click', async () => {
+        const text = dom.resultText.value;
+        if (!text) return;
+        const ok = await copyTextToClipboard(text);
+        if (ok) {
+          dom.copyStateText.textContent = '✓ 已复制';
+          dom.copyStateText.style.color = 'var(--success)';
+          showToast('已复制到剪贴板', 'success');
+        } else {
+          showToast('复制失败，请手动 Ctrl + C', 'error');
+        }
+      });
+
+      dom.btnClearResult.addEventListener('click', () => {
+        dom.resultText.value = '';
+        state.currentRawText = '';
+        dom.copyStateText.textContent = '';
+        dom.timingBadge.style.display = 'none';
+        updateResultStats();
+      });
+
+      dom.historyList.addEventListener('click', async (e) => {
+        const target = e.target.closest('[data-action]');
+        if (!target) return;
+        const row = target.closest('.history-item');
+        if (!row) return;
+        const id = row.getAttribute('data-id');
+        const idx = state.history.findIndex((x) => x.id === id);
+        if (idx === -1) return;
+
+        const action = target.getAttribute('data-action');
+        const entry = state.history[idx];
+
+        if (action === 'copy') {
+          const ok = await copyTextToClipboard(entry.text);
+          showToast(ok ? '已重新复制到剪贴板' : '复制失败', ok ? 'success' : 'error');
+        } else if (action === 'load') {
+          dom.resultText.value = entry.text;
+          state.currentRawText = entry.rawText || entry.text;
+          dom.copyStateText.textContent = '已从历史记录回填';
+          dom.copyStateText.style.color = 'var(--text-muted)';
+          updateResultStats();
+        } else if (action === 'delete') {
+          state.history.splice(idx, 1);
+          saveHistory();
+          renderHistory();
+        }
+      });
+
+      dom.btnClearHistory.addEventListener('click', () => {
+        state.history = [];
+        saveHistory();
+        renderHistory();
+        showToast('历史记录已清空', 'success');
+      });
+
+      /* =========================================================
+       * Bootstrap
+       * ========================================================= */
+      loadSettings();
+      loadHistory();
+      updateResultStats();
+      initEngine().catch(() => {});
+    })();
+  </script>
+</body>
+</html>
