@@ -1015,30 +1015,30 @@
 
         // Even when enhancement is OFF, add subtle padding for very thin strips so DBNet detects cleanly
         if (!enhanceEnabled) {
-          const pad = origH < 50 ? 20 : 0;
+          const minPad = origH < 50 ? 24 : 16;
+          const outW = Math.ceil((origW + minPad * 2) / 32) * 32;
+          const outH = Math.ceil((origH + minPad * 2) / 32) * 32;
+          const padX = Math.floor((outW - origW) / 2);
+          const padY = Math.floor((outH - origH) / 2);
           const c = document.createElement('canvas');
-          c.width = origW + pad * 2;
-          c.height = origH + pad * 2;
+          c.width = outW;
+          c.height = outH;
           const ctx = c.getContext('2d', { willReadFrequently: true });
-          if (pad > 0) {
-            // Sample top-left pixel as fill color
-            const p = document.createElement('canvas');
-            p.width = 1;
-            p.height = 1;
-            const pctx = p.getContext('2d');
-            pctx.drawImage(img, 0, 0, 1, 1);
-            const [r, g, b] = pctx.getImageData(0, 0, 1, 1).data;
-            ctx.fillStyle = `rgb(${r},${g},${b})`;
-            ctx.fillRect(0, 0, c.width, c.height);
-          }
-          ctx.drawImage(img, pad, pad);
-          tags.push('原图直出');
-          if (pad > 0) tags.push(`+${pad}px 边缘补齐`);
+          const p = document.createElement('canvas');
+          p.width = 1;
+          p.height = 1;
+          const pctx = p.getContext('2d');
+          pctx.drawImage(img, 0, 0, 1, 1);
+          const [r, g, b] = pctx.getImageData(0, 0, 1, 1).data;
+          ctx.fillStyle = `rgb(${r},${g},${b})`;
+          ctx.fillRect(0, 0, outW, outH);
+          ctx.drawImage(img, padX, padY);
+          tags.push('原图直出', '32px 对齐留白');
           return {
             canvas: c,
             dataUrl: c.toDataURL('image/png'),
-            width: c.width,
-            height: c.height,
+            width: outW,
+            height: outH,
             tags
           };
         }
@@ -1097,20 +1097,25 @@
 
         const scaledW = origW * scale;
         const scaledH = origH * scale;
-        const pad = 28;
+        // Align canvas dimensions to exact multiples of 32 so DBNet det has 1:1 coordinates with zero black padding artifacts
+        const minPad = 32;
+        const outW = Math.ceil((scaledW + minPad * 2) / 32) * 32;
+        const outH = Math.ceil((scaledH + minPad * 2) / 32) * 32;
+        const padX = Math.floor((outW - scaledW) / 2);
+        const padY = Math.floor((outH - scaledH) / 2);
 
-        // 3. Draw upscaled image onto padded canvas
+        // 3. Draw upscaled image centered onto 32-aligned padded canvas
         const outCanvas = document.createElement('canvas');
-        outCanvas.width = scaledW + pad * 2;
-        outCanvas.height = scaledH + pad * 2;
+        outCanvas.width = outW;
+        outCanvas.height = outH;
         const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
 
         outCtx.fillStyle = isDarkBg ? '#000000' : '#ffffff';
-        outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+        outCtx.fillRect(0, 0, outW, outH);
 
         outCtx.imageSmoothingEnabled = true;
         outCtx.imageSmoothingQuality = 'high';
-        outCtx.drawImage(img, pad, pad, scaledW, scaledH);
+        outCtx.drawImage(img, padX, padY, scaledW, scaledH);
 
         // 4. Pixel-level contrast normalization & inversion
         const imgData = outCtx.getImageData(0, 0, outCanvas.width, outCanvas.height);
@@ -1159,7 +1164,7 @@
         outCtx.putImageData(imgData, 0, 0);
 
         if (scale > 1) tags.push(`${scale}× 智能放大`);
-        tags.push(`+${pad}px 留白`, 'PP-OCRv4');
+        tags.push('32px 对齐留白', 'PP-OCRv4');
 
         return {
           canvas: outCanvas,
@@ -1493,15 +1498,180 @@
           .join('');
       }
 
-      function extractTextFromResult(result) {
-        if (!result) return '';
-        if (Array.isArray(result.parragraphs) && result.parragraphs.length > 0) {
-          return result.parragraphs.map((item) => item.text).join('\n');
+      function rescueLineEdgesByInk(canvas, fullImageData, minX, minY, maxX, maxY) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const data = fullImageData.data;
+        const bh = maxY - minY;
+
+        // Estimate background brightness from canvas corners (white=255 when enhanced, or dark when raw)
+        const cornerLuma = (x, y) => {
+          const idx = (y * w + x) * 4;
+          return 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        };
+        const bgLuma = (cornerLuma(0, 0) + cornerLuma(w - 1, 0) + cornerLuma(0, h - 1) + cornerLuma(w - 1, h - 1)) / 4;
+
+        // Core vertical band (trim top/bottom 12% so stray pixels from adjacent lines don't trigger extension)
+        const bandTop = Math.max(0, Math.floor(minY + bh * 0.12));
+        const bandBot = Math.min(h - 1, Math.ceil(maxY - bh * 0.12));
+        if (bandBot <= bandTop) return { minX, maxX };
+
+        const hasInkAtCol = (x) => {
+          let inkCount = 0;
+          for (let y = bandTop; y <= bandBot; y++) {
+            const idx = (y * w + x) * 4;
+            const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+            if (Math.abs(lum - bgLuma) > 45) {
+              inkCount++;
+              if (inkCount >= 2) return true;
+            }
+          }
+          return false;
+        };
+
+        const maxGap = Math.max(14, Math.round(bh * 0.95));
+
+        // Extend rightward while contiguous characters exist in the same vertical band
+        let rx = Math.min(w - 1, Math.ceil(maxX));
+        let lastInkR = rx;
+        let gapR = 0;
+        for (let x = rx; x < w; x++) {
+          if (hasInkAtCol(x)) {
+            lastInkR = x;
+            gapR = 0;
+          } else {
+            gapR++;
+            if (gapR > maxGap) break;
+          }
         }
-        if (Array.isArray(result.src) && result.src.length > 0) {
-          return result.src.map((item) => item.text).join('\n');
+
+        // Extend leftward while contiguous characters exist in the same vertical band
+        let lx = Math.max(0, Math.floor(minX));
+        let lastInkL = lx;
+        let gapL = 0;
+        for (let x = lx; x >= 0; x--) {
+          if (hasInkAtCol(x)) {
+            lastInkL = x;
+            gapL = 0;
+          } else {
+            gapL++;
+            if (gapL > maxGap) break;
+          }
         }
-        return '';
+
+        return {
+          minX: Math.min(minX, lastInkL),
+          maxX: Math.max(maxX, lastInkR)
+        };
+      }
+
+      async function recognizeWithExpandedBoxes(engine, canvas) {
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const fullImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+        // Run DBNet detection first
+        let detBoxes = await engine.det(fullImageData);
+
+        if (!Array.isArray(detBoxes) || detBoxes.length === 0) {
+          // Fallback: recognize full canvas directly if det missed an ultra-thin strip
+          const fallbackRes = await engine.rec([{
+            box: [
+              [0, 0],
+              [canvas.width, 0],
+              [canvas.width, canvas.height],
+              [0, canvas.height]
+            ],
+            img: fullImageData,
+            style: { bg: [255, 255, 255], text: [0, 0, 0] }
+          }]);
+          return formatRecLines(fallbackRes);
+        }
+
+        // Rescue clipped edge characters via ink scan + generous horizontal breathing room
+        const expanded = detBoxes.map((item) => {
+          const pts = item.box;
+          if (!Array.isArray(pts) || pts.length < 4) return item;
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          const rawMinX = Math.min(...xs);
+          const rawMaxX = Math.max(...xs);
+          const minY = Math.min(...ys);
+          const maxY = Math.max(...ys);
+          const bw = rawMaxX - rawMinX;
+          const bh = maxY - minY;
+
+          // Keep vertical text boxes untouched
+          if (bw < bh || bh < 6) return item;
+
+          const rescued = rescueLineEdgesByInk(canvas, fullImageData, rawMinX, minY, rawMaxX, maxY);
+          const padX = Math.max(10, Math.round(bh * 0.25));
+          const padY = Math.max(3, Math.round(bh * 0.10));
+          const nx0 = Math.max(0, Math.floor(rescued.minX - padX));
+          const ny0 = Math.max(0, Math.floor(minY - padY));
+          const nx1 = Math.min(canvas.width, Math.ceil(rescued.maxX + padX));
+          const ny1 = Math.min(canvas.height, Math.ceil(maxY + padY));
+          const nw = nx1 - nx0;
+          const nh = ny1 - ny0;
+          if (nw <= 0 || nh <= 0) return item;
+
+          return {
+            ...item,
+            box: [
+              [nx0, ny0],
+              [nx1, ny0],
+              [nx1, ny1],
+              [nx0, ny1]
+            ],
+            img: ctx.getImageData(nx0, ny0, nw, nh)
+          };
+        });
+
+        const recItems = await engine.rec(expanded);
+        return formatRecLines(recItems);
+      }
+
+      function formatRecLines(recItems) {
+        if (!Array.isArray(recItems) || recItems.length === 0) return '';
+        const withMetrics = recItems
+          .filter((it) => it && it.text && it.text.trim())
+          .map((it) => {
+            const pts = it.box || [[0, 0], [1, 0], [1, 1], [0, 1]];
+            const xs = pts.map((p) => p[0]);
+            const ys = pts.map((p) => p[1]);
+            const minX = Math.min(...xs);
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+            return {
+              text: it.text.trim(),
+              minX,
+              yCenter: (minY + maxY) / 2,
+              h: Math.max(1, maxY - minY)
+            };
+          });
+
+        if (withMetrics.length === 0) return '';
+
+        // Group into visual lines (top-to-bottom), then sort left-to-right within each line
+        withMetrics.sort((a, b) => a.yCenter - b.yCenter);
+        const lines = [];
+        for (const item of withMetrics) {
+          const lastLine = lines[lines.length - 1];
+          if (
+            lastLine &&
+            Math.abs(item.yCenter - lastLine.yCenter) < Math.min(item.h, lastLine.h) * 0.55
+          ) {
+            lastLine.items.push(item);
+          } else {
+            lines.push({ yCenter: item.yCenter, h: item.h, items: [item] });
+          }
+        }
+
+        return lines
+          .map((line) => {
+            line.items.sort((a, b) => a.minX - b.minX);
+            return line.items.map((x) => x.text).join(' ');
+          })
+          .join('\n');
       }
 
       async function runOcrOnCurrentImage() {
@@ -1528,11 +1698,10 @@
           // Yield a frame so the progress UI paints before synchronous WASM work
           await new Promise((r) => requestAnimationFrame(r));
 
-          const result = await engine.ocr(proc.canvas);
+          state.currentRawText = await recognizeWithExpandedBoxes(engine, proc.canvas);
           if (jobId !== state.jobSeq) return;
 
           const durationMs = Math.round(performance.now() - t0);
-          state.currentRawText = extractTextFromResult(result);
           const finalText = postProcessText(state.currentRawText, dom.optCleanCjk.checked);
 
           dom.resultText.value = finalText;
