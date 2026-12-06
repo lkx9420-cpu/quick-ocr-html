@@ -678,7 +678,7 @@
       <div class="brand">
         <div class="brand-icon">OCR</div>
         <div>
-          <div class="brand-title">Quick OCR</div>
+          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.2</span></div>
           <div class="brand-sub">浏览器原生 PaddleOCR (PP-OCRv4) · 纯本地推理 · 深色游戏字增强</div>
         </div>
       </div>
@@ -1015,11 +1015,14 @@
 
         // Even when enhancement is OFF, add subtle padding for very thin strips so DBNet detects cleanly
         if (!enhanceEnabled) {
-          const minPad = origH < 50 ? 24 : 16;
-          const outW = Math.ceil((origW + minPad * 2) / 32) * 32;
-          const outH = Math.ceil((origH + minPad * 2) / 32) * 32;
-          const padX = Math.floor((outW - origW) / 2);
-          const padY = Math.floor((outH - origH) / 2);
+          const rawScale = origH < 40 ? 2 : 1;
+          const sw = origW * rawScale;
+          const sh = origH * rawScale;
+          const minPad = sh < 60 ? 28 : 16;
+          const outW = Math.ceil((sw + minPad * 2) / 32) * 32;
+          const outH = Math.ceil((sh + minPad * 2) / 32) * 32;
+          const padX = Math.floor((outW - sw) / 2);
+          const padY = Math.floor((outH - sh) / 2);
           const c = document.createElement('canvas');
           c.width = outW;
           c.height = outH;
@@ -1032,8 +1035,12 @@
           const [r, g, b] = pctx.getImageData(0, 0, 1, 1).data;
           ctx.fillStyle = `rgb(${r},${g},${b})`;
           ctx.fillRect(0, 0, outW, outH);
-          ctx.drawImage(img, padX, padY);
-          tags.push('原图直出', '32px 对齐留白');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, padX, padY, sw, sh);
+          tags.push('原图直出');
+          if (rawScale > 1) tags.push(`${rawScale}× 无损放大`);
+          tags.push('32px 对齐留白');
           return {
             canvas: c,
             dataUrl: c.toDataURL('image/png'),
@@ -1516,12 +1523,13 @@
         const bandBot = Math.min(h - 1, Math.ceil(maxY - bh * 0.12));
         if (bandBot <= bandTop) return { minX, maxX };
 
+        const inkDiffThreshold = bgLuma < 128 ? 30 : 45;
         const hasInkAtCol = (x) => {
           let inkCount = 0;
           for (let y = bandTop; y <= bandBot; y++) {
             const idx = (y * w + x) * 4;
             const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
-            if (Math.abs(lum - bgLuma) > 45) {
+            if (Math.abs(lum - bgLuma) > inkDiffThreshold) {
               inkCount++;
               if (inkCount >= 2) return true;
             }
