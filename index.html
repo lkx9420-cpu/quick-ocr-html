@@ -238,9 +238,46 @@
     }
 
     .drop-zone:hover,
-    .drop-zone.dragover {
+    .drop-zone.dragover,
+    .drop-zone.paste-ready {
       border-color: var(--accent);
       background: var(--accent-soft);
+    }
+
+    .drop-zone-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+      background: var(--warn-soft);
+      color: var(--warn);
+      border: 1px solid rgba(251, 191, 36, 0.28);
+    }
+
+    .drop-zone.paste-ready .drop-zone-status {
+      background: var(--success-soft);
+      color: var(--success);
+      border-color: rgba(52, 211, 153, 0.3);
+    }
+
+    .drop-zone-actions {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .paste-catcher {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      pointer-events: none;
     }
 
     .drop-zone-main {
@@ -659,13 +696,19 @@
       <!-- Left Column: Input + Preview -->
       <section class="col">
         <div class="card">
-          <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="粘贴、拖拽或选择图片">
+          <div id="dropZone" class="drop-zone" tabindex="0" role="region" aria-label="粘贴、拖拽或选择图片">
+            <div id="pasteFocusBadge" class="drop-zone-status">点此区域激活焦点后再按 Ctrl + V</div>
             <div class="drop-zone-main">
               直接按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图
             </div>
             <div class="drop-zone-sub">
-              或将图片拖拽到这里 / 点击选择本地图片（支持 PNG、JPG、WebP、BMP）
+              或将图片拖拽到这里（支持 PNG、JPG、WebP、BMP）
             </div>
+            <div class="drop-zone-actions">
+              <button id="btnPasteClipboard" class="btn btn-primary" type="button">一键读取剪贴板</button>
+              <button id="btnPickFile" class="btn" type="button">选择本地图片</button>
+            </div>
+            <div id="pasteCatcher" class="paste-catcher" contenteditable="true" tabindex="-1" aria-hidden="true"></div>
             <input id="fileInput" class="sr-only" type="file" accept="image/*" />
           </div>
 
@@ -813,6 +856,10 @@
         progressTrack: $('progressTrack'),
         progressFill: $('progressFill'),
         dropZone: $('dropZone'),
+        pasteFocusBadge: $('pasteFocusBadge'),
+        btnPasteClipboard: $('btnPasteClipboard'),
+        btnPickFile: $('btnPickFile'),
+        pasteCatcher: $('pasteCatcher'),
         fileInput: $('fileInput'),
         optEnhance: $('optEnhance'),
         optCleanCjk: $('optCleanCjk'),
@@ -1536,7 +1583,12 @@
       }
 
       function loadImageFromBlob(blob) {
-        if (!blob || !blob.type.startsWith('image/')) {
+        const isImgType = blob && (
+          !blob.type ||
+          blob.type.startsWith('image/') ||
+          IMG_EXT_RE.test(blob.name || '')
+        );
+        if (!isImgType) {
           showToast('请提供有效的图片文件或截图', 'warn');
           return;
         }
@@ -1558,27 +1610,149 @@
       }
 
       /* =========================================================
-       * Event Listeners
+       * Paste Focus & Multi-Source Clipboard Image Extractor
        * ========================================================= */
-      window.addEventListener('paste', (e) => {
-        const items = e.clipboardData && e.clipboardData.items;
-        if (!items) return;
-        for (const item of items) {
-          if (item.type && item.type.startsWith('image/')) {
+      function updatePasteFocusUI() {
+        const focused = document.hasFocus();
+        dom.dropZone.classList.toggle('paste-ready', focused);
+        dom.pasteFocusBadge.textContent = focused
+          ? '✓ 已激活焦点 · 现在可直接按 Ctrl + V 粘贴'
+          : '点此区域激活焦点后再按 Ctrl + V';
+      }
+
+      function focusPasteCatcher() {
+        try {
+          window.focus();
+          dom.pasteCatcher.focus({ preventScroll: true });
+        } catch {
+          dom.dropZone.focus();
+        }
+        updatePasteFocusUI();
+      }
+
+      const IMG_EXT_RE = /\.(png|jpe?g|webp|bmp|gif|avif)$/i;
+      const handledPasteEvents = new WeakSet();
+
+      function extractImageFromClipboardData(cd) {
+        if (!cd) return null;
+
+        // 1. Check clipboardData.files first (Windows screenshot tools / Explorer copy)
+        if (cd.files && cd.files.length > 0) {
+          for (const file of cd.files) {
+            if ((file.type && file.type.startsWith('image/')) || IMG_EXT_RE.test(file.name || '')) {
+              return file;
+            }
+          }
+        }
+
+        // 2. Check clipboardData.items
+        if (cd.items && cd.items.length > 0) {
+          for (const item of cd.items) {
+            if (item.type && item.type.startsWith('image/')) {
+              const blob = item.getAsFile();
+              if (blob) return blob;
+            }
+          }
+          for (const item of cd.items) {
+            if (item.kind === 'file') {
+              const file = item.getAsFile();
+              if (file && ((file.type && file.type.startsWith('image/')) || IMG_EXT_RE.test(file.name || ''))) {
+                return file;
+              }
+            }
+          }
+        }
+
+        return null;
+      }
+
+      function handlePasteEvent(e) {
+        if (handledPasteEvents.has(e)) return;
+        const cd = e.clipboardData || window.clipboardData;
+        const blob = extractImageFromClipboardData(cd);
+
+        if (blob) {
+          handledPasteEvents.add(e);
+          e.preventDefault();
+          dom.pasteCatcher.innerHTML = '';
+          loadImageFromBlob(blob);
+          return;
+        }
+
+        // Fallback: embedded base64 <img> in HTML clipboard payload
+        if (cd && typeof cd.getData === 'function') {
+          const html = cd.getData('text/html') || '';
+          const match = html.match(/src=["'](data:image\/[^"']+)["']/i);
+          if (match && match[1]) {
+            handledPasteEvents.add(e);
             e.preventDefault();
-            const blob = item.getAsFile();
-            if (blob) loadImageFromBlob(blob);
+            dom.pasteCatcher.innerHTML = '';
+            fetch(match[1])
+              .then((r) => r.blob())
+              .then((b) => loadImageFromBlob(b))
+              .catch(() => showToast('无法读取剪贴板内嵌图片', 'warn'));
             return;
           }
         }
+
+        // If pasted into hidden catcher with no image, clear text & notify
+        if (e.target === dom.pasteCatcher) {
+          e.preventDefault();
+          dom.pasteCatcher.innerHTML = '';
+          showToast('当前剪贴板里没有检测到图片，请先截图或复制图片', 'warn');
+        }
+      }
+
+      async function readClipboardImageByButton() {
+        focusPasteCatcher();
+        if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+          showToast('已激活焦点，请直接按 Ctrl + V 粘贴截图', 'warn', 2600);
+          return;
+        }
+        try {
+          const items = await navigator.clipboard.read();
+          for (const item of items) {
+            const imgType = item.types.find((t) => t.startsWith('image/'));
+            if (imgType) {
+              const blob = await item.getType(imgType);
+              loadImageFromBlob(blob);
+              return;
+            }
+          }
+          showToast('剪贴板里没有图片，请先截图后再试', 'warn');
+        } catch {
+          // Cross-origin iframe (e.g. Notion) may restrict clipboard.read()
+          showToast('已激活焦点，请直接按 Ctrl + V 粘贴截图', 'warn', 2800);
+        }
+      }
+
+      /* =========================================================
+       * Event Listeners
+       * ========================================================= */
+      document.addEventListener('paste', handlePasteEvent, true);
+      window.addEventListener('paste', handlePasteEvent, true);
+      window.addEventListener('focus', updatePasteFocusUI);
+      window.addEventListener('blur', updatePasteFocusUI);
+      document.addEventListener('visibilitychange', updatePasteFocusUI);
+
+      // Clicking dropZone focuses the iframe & pasteCatcher instead of opening file picker
+      dom.dropZone.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        focusPasteCatcher();
       });
 
-      dom.dropZone.addEventListener('click', () => dom.fileInput.click());
-      dom.dropZone.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          dom.fileInput.click();
-        }
+      dom.btnPasteClipboard.addEventListener('click', (e) => {
+        e.stopPropagation();
+        readClipboardImageByButton();
+      });
+
+      dom.btnPickFile.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dom.fileInput.click();
+      });
+
+      dom.pasteCatcher.addEventListener('input', () => {
+        dom.pasteCatcher.innerHTML = '';
       });
 
       dom.fileInput.addEventListener('change', (e) => {
@@ -1693,6 +1867,7 @@
       loadSettings();
       loadHistory();
       updateResultStats();
+      updatePasteFocusUI();
       initEngine().catch(() => {});
     })();
   </script>
