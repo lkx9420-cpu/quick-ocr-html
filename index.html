@@ -678,7 +678,7 @@
       <div class="brand">
         <div class="brand-icon">OCR</div>
         <div>
-          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.4</span></div>
+          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.5</span></div>
           <div class="brand-sub">浏览器原生 PaddleOCR (PP-OCRv4) · 纯本地推理 · 深色游戏字增强</div>
         </div>
       </div>
@@ -1570,9 +1570,10 @@
         const bgLuma = (cornerLuma(0, 0) + cornerLuma(w - 1, 0) + cornerLuma(0, h - 1) + cornerLuma(w - 1, h - 1)) / 4;
         const inkThresh = bgLuma < 128 ? 35 : 50;
 
-        // 1. Measure actual glyph vertical span (ignoring tiny cursor/edge noise)
+        // 1. Measure row ink profile, excluding full-width horizontal UI border lines (>78% width)
         const rowCounts = new Int32Array(nh);
-        let maxRowInk = 0;
+        const maxBorderInk = Math.floor(nw * 0.78);
+        let maxTextRowInk = 0;
         for (let dy = 0; dy < nh; dy++) {
           const y = ny0 + dy;
           let cnt = 0;
@@ -1582,18 +1583,39 @@
             if (Math.abs(lum - bgLuma) > inkThresh) cnt++;
           }
           rowCounts[dy] = cnt;
-          if (cnt > maxRowInk) maxRowInk = cnt;
+          if (cnt <= maxBorderInk && cnt > maxTextRowInk) maxTextRowInk = cnt;
         }
-        if (maxRowInk < 4) return [boxItem];
+        if (maxTextRowInk < 4) return [boxItem];
 
-        const minRowInk = Math.max(2, Math.floor(maxRowInk * 0.12));
-        let topDy = 0;
-        let botDy = nh - 1;
-        while (topDy < nh && rowCounts[topDy] < minRowInk) topDy++;
-        while (botDy > topDy && rowCounts[botDy] < minRowInk) botDy--;
+        // Pick the main contiguous text row band (ignores top/bottom box borders & stray slivers)
+        const minRowInk = Math.max(2, Math.floor(maxTextRowInk * 0.14));
+        let bestBand = null;
+        let bandStart = -1;
+        let bandInkSum = 0;
+        for (let dy = 0; dy <= nh; dy++) {
+          const isTextRow = dy < nh && rowCounts[dy] >= minRowInk && rowCounts[dy] <= maxBorderInk;
+          if (isTextRow) {
+            if (bandStart === -1) {
+              bandStart = dy;
+              bandInkSum = 0;
+            }
+            bandInkSum += rowCounts[dy];
+          } else if (bandStart !== -1) {
+            const bandEnd = dy - 1;
+            if (!bestBand || bandInkSum > bestBand.sum) {
+              bestBand = { start: bandStart, end: bandEnd, sum: bandInkSum };
+            }
+            bandStart = -1;
+            bandInkSum = 0;
+          }
+        }
+        if (!bestBand) return [boxItem];
+
+        const topDy = bestBand.start;
+        const botDy = bestBand.end;
         const glyphH = Math.max(12, botDy - topDy + 1);
 
-        // 2. Column ink projection strictly inside the core glyph band
+        // 2. Column ink projection strictly inside the clean text band (no horizontal borders)
         const scanTop = ny0 + topDy;
         const scanBot = ny0 + botDy;
         const colHasInk = new Uint8Array(nw);
@@ -1618,8 +1640,8 @@
         }
         if (firstInk === -1 || lastInk <= firstInk) return [boxItem];
 
-        // 3. Find visual space gaps >= 0.24 * glyphH
-        const spaceMinGap = Math.max(7, Math.round(glyphH * 0.24));
+        // 3. Find visual space gaps >= 0.25 * glyphH
+        const spaceMinGap = Math.max(8, Math.round(glyphH * 0.25));
         const minSegWidth = Math.max(10, Math.round(glyphH * 0.42));
         const splitPoints = [];
         let runStart = -1;
@@ -1637,7 +1659,7 @@
 
         if (splitPoints.length === 0) return [boxItem];
 
-        // Build raw segments and merge tiny leading/trailing punctuation slivers (e.g. clipped ':') with neighbor
+        // Build raw segments and merge tiny leading/trailing punctuation slivers (e.g. clipped ':' or cursor '|')
         const rawSegs = [];
         let segStart = firstInk;
         for (const sp of splitPoints) {
@@ -1659,8 +1681,12 @@
 
         if (mergedSegs.length <= 1) return [boxItem];
 
-        // 4. Create cleanly padded ImageData for each word/token segment
+        // 4. Create cleanly padded ImageData tightly cropped vertically around the text band (excludes box border lines)
         const padX = Math.max(8, Math.round(glyphH * 0.22));
+        const padY = Math.max(5, Math.round(glyphH * 0.16));
+        const cropY0 = Math.max(0, scanTop - padY);
+        const cropY1 = Math.min(h, scanBot + 1 + padY);
+        const cropH = Math.max(1, cropY1 - cropY0);
         const fillRgb = bgLuma < 128 ? 'rgb(0,0,0)' : 'rgb(255,255,255)';
         return mergedSegs.map((seg) => {
           const sx0 = nx0 + seg.x0;
@@ -1668,18 +1694,18 @@
           const sw = Math.max(1, sx1 - sx0);
           const segCanvas = document.createElement('canvas');
           segCanvas.width = sw + padX * 2;
-          segCanvas.height = nh;
+          segCanvas.height = cropH;
           const sctx = segCanvas.getContext('2d', { willReadFrequently: true });
           sctx.fillStyle = fillRgb;
           sctx.fillRect(0, 0, segCanvas.width, segCanvas.height);
-          sctx.drawImage(canvas, sx0, ny0, sw, nh, padX, 0, sw, nh);
+          sctx.drawImage(canvas, sx0, cropY0, sw, cropH, padX, 0, sw, cropH);
           return {
             ...boxItem,
             box: [
-              [sx0, ny0],
-              [sx1, ny0],
-              [sx1, ny1],
-              [sx0, ny1]
+              [sx0, cropY0],
+              [sx1, cropY0],
+              [sx1, cropY1],
+              [sx0, cropY1]
             ],
             img: sctx.getImageData(0, 0, segCanvas.width, segCanvas.height)
           };
