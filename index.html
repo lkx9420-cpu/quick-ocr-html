@@ -678,7 +678,7 @@
       <div class="brand">
         <div class="brand-icon">OCR</div>
         <div>
-          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.2</span></div>
+          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.3</span></div>
           <div class="brand-sub">浏览器原生 PaddleOCR (PP-OCRv4) · 纯本地推理 · 深色游戏字增强</div>
         </div>
       </div>
@@ -717,10 +717,6 @@
               <label class="toggle" title="自动检测深色背景并反色、提亮彩色字体、小图智能放大留白">
                 <input id="optEnhance" type="checkbox" checked />
                 <span>深色/彩字增强</span>
-              </label>
-              <label class="toggle" title="自动移除汉字之间多余空格，保留英文/数字空格">
-                <input id="optCleanCjk" type="checkbox" checked />
-                <span>清理中文空格</span>
               </label>
               <label class="toggle" title="每次识别完成后自动将结果写入剪贴板">
                 <input id="optAutoCopy" type="checkbox" checked />
@@ -862,7 +858,6 @@
         pasteCatcher: $('pasteCatcher'),
         fileInput: $('fileInput'),
         optEnhance: $('optEnhance'),
-        optCleanCjk: $('optCleanCjk'),
         optAutoCopy: $('optAutoCopy'),
         btnRerun: $('btnRerun'),
         imgSizeBadge: $('imgSizeBadge'),
@@ -925,7 +920,6 @@
           if (!raw) return;
           const saved = JSON.parse(raw);
           if (typeof saved.enhance === 'boolean') dom.optEnhance.checked = saved.enhance;
-          if (typeof saved.cleanCjk === 'boolean') dom.optCleanCjk.checked = saved.cleanCjk;
           if (typeof saved.autoCopy === 'boolean') dom.optAutoCopy.checked = saved.autoCopy;
         } catch {
           // Ignore storage restrictions
@@ -936,7 +930,6 @@
         try {
           localStorage.setItem(SETTINGS_KEY, JSON.stringify({
             enhance: dom.optEnhance.checked,
-            cleanCjk: dom.optCleanCjk.checked,
             autoCopy: dom.optAutoCopy.checked
           }));
         } catch {
@@ -976,33 +969,11 @@
       }
 
       /* =========================================================
-       * CJK Space Cleaner
+       * Text Post-Processing (Preserve All Spaces)
        * ========================================================= */
-      const CJK_RANGE = '\\u4e00-\\u9fff\\u3400-\\u4dbf\\u3000-\\u303f\\uff00-\\uffef';
-      const RE_CJK_PAIR = new RegExp(`([${CJK_RANGE}])[ \\t]+([${CJK_RANGE}])`, 'g');
-      const RE_OPEN_BRACKET_CJK = new RegExp(`([\\[\\(（【])[ \\t]+([${CJK_RANGE}])`, 'g');
-      const RE_CJK_CLOSE_BRACKET = new RegExp(`([${CJK_RANGE}])[ \\t]+([\\]\\)）】])`, 'g');
-
-      function postProcessText(rawText, shouldCleanCjk) {
+      function postProcessText(rawText) {
         if (!rawText) return '';
-        let lines = rawText.replace(/\r\n/g, '\n').split('\n').map((line) => line.trim());
-
-        if (shouldCleanCjk) {
-          lines = lines.map((line) => {
-            let prev;
-            let cur = line;
-            do {
-              prev = cur;
-              cur = cur.replace(RE_CJK_PAIR, '$1$2');
-            } while (cur !== prev);
-            cur = cur
-              .replace(RE_OPEN_BRACKET_CJK, '$1$2')
-              .replace(RE_CJK_CLOSE_BRACKET, '$1$2');
-            return cur;
-          });
-        }
-
-        return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        return rawText.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
       }
 
       /* =========================================================
@@ -1710,7 +1681,7 @@
           if (jobId !== state.jobSeq) return;
 
           const durationMs = Math.round(performance.now() - t0);
-          const finalText = postProcessText(state.currentRawText, dom.optCleanCjk.checked);
+          const finalText = postProcessText(state.currentRawText);
 
           dom.resultText.value = finalText;
           updateResultStats();
@@ -1963,15 +1934,6 @@
       dom.optEnhance.addEventListener('change', () => {
         saveSettings();
         if (state.currentImage) runOcrOnCurrentImage();
-      });
-
-      dom.optCleanCjk.addEventListener('change', () => {
-        saveSettings();
-        if (state.currentRawText) {
-          const updated = postProcessText(state.currentRawText, dom.optCleanCjk.checked);
-          dom.resultText.value = updated;
-          updateResultStats();
-        }
       });
 
       dom.optAutoCopy.addEventListener('change', saveSettings);
