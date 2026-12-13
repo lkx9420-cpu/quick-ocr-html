@@ -678,7 +678,7 @@
       <div class="brand">
         <div class="brand-icon">OCR</div>
         <div>
-          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.5</span></div>
+          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.6</span></div>
           <div class="brand-sub">浏览器原生 PaddleOCR (PP-OCRv4) · 纯本地推理 · 深色游戏字增强</div>
         </div>
       </div>
@@ -1659,7 +1659,7 @@
 
         if (splitPoints.length === 0) return [boxItem];
 
-        // Build raw segments and merge tiny leading/trailing punctuation slivers (e.g. clipped ':' or cursor '|')
+        // Build raw segments
         const rawSegs = [];
         let segStart = firstInk;
         for (const sp of splitPoints) {
@@ -1668,8 +1668,49 @@
         }
         rawSegs.push({ x0: segStart, x1: lastInk + 1 });
 
+        // Detect centered inline connector punctuation (e.g. '·', '•', '-') so they bridge left + right tokens without stray spaces
+        const isCenteredConnector = (seg) => {
+          const segW = seg.x1 - seg.x0;
+          if (segW >= glyphH * 0.38) return false;
+          let minY = scanBot + 1;
+          let maxY = scanTop - 1;
+          for (let y = scanTop; y <= scanBot; y++) {
+            for (let dx = seg.x0; dx < seg.x1; dx++) {
+              const idx = (y * w + (nx0 + dx)) * 4;
+              const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+              if (Math.abs(lum - bgLuma) > inkThresh) {
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+                break;
+              }
+            }
+          }
+          if (maxY < minY) return false;
+          const segH = maxY - minY + 1;
+          const yCenter = ((minY + maxY) / 2 - scanTop) / glyphH;
+          return segH <= glyphH * 0.38 && yCenter >= 0.25 && yCenter <= 0.75;
+        };
+
+        // Pass 1: bridge any interior centered connector ('·', '-') with both its left and right neighbors
+        const bridgedSegs = [];
+        for (let i = 0; i < rawSegs.length; i++) {
+          const seg = rawSegs[i];
+          if (
+            i > 0 &&
+            i < rawSegs.length - 1 &&
+            bridgedSegs.length > 0 &&
+            isCenteredConnector(seg)
+          ) {
+            bridgedSegs[bridgedSegs.length - 1].x1 = rawSegs[i + 1].x1;
+            i++; // consumed right neighbor as well
+          } else {
+            bridgedSegs.push({ ...seg });
+          }
+        }
+
+        // Pass 2: merge tiny leading/trailing punctuation slivers (e.g. clipped ':' or cursor '|') with neighbor
         const mergedSegs = [];
-        for (const seg of rawSegs) {
+        for (const seg of bridgedSegs) {
           if (mergedSegs.length > 0 && (seg.x1 - seg.x0) < minSegWidth) {
             mergedSegs[mergedSegs.length - 1].x1 = seg.x1;
           } else if (mergedSegs.length === 1 && (mergedSegs[0].x1 - mergedSegs[0].x0) < minSegWidth) {
