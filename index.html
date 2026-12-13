@@ -720,7 +720,7 @@
       <div class="brand">
         <div class="brand-icon">OCR</div>
         <div>
-          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.7</span></div>
+          <div class="brand-title">Quick OCR <span class="badge" style="margin-left:6px;vertical-align:middle;">v2.8</span></div>
           <div class="brand-sub">浏览器原生 PaddleOCR (PP-OCRv4) · 纯本地推理 · 深色游戏字增强</div>
         </div>
       </div>
@@ -885,7 +885,7 @@
       const HISTORY_KEY = 'quick_ocr_history_v1';
       const SETTINGS_KEY = 'quick_ocr_settings_v1';
       const RULES_KEY = 'quick_ocr_replace_rules_v1';
-      const DEFAULT_RULES_TEXT = '冰淞 => 冰凇';
+      const DEFAULT_RULES_TEXT = '冰淞 => 冰凇\n冰松 => 冰凇';
       const MAX_HISTORY = 30;
 
       const state = {
@@ -992,7 +992,11 @@
         }
         try {
           const savedRules = localStorage.getItem(RULES_KEY);
-          dom.rulesTextarea.value = savedRules !== null ? savedRules : DEFAULT_RULES_TEXT;
+          if (savedRules === null || savedRules.trim() === '冰淞 => 冰凇') {
+            dom.rulesTextarea.value = DEFAULT_RULES_TEXT;
+          } else {
+            dom.rulesTextarea.value = savedRules;
+          }
         } catch {
           dom.rulesTextarea.value = DEFAULT_RULES_TEXT;
         }
@@ -1070,7 +1074,12 @@
        * ========================================================= */
       function postProcessText(rawText) {
         if (!rawText) return '';
-        let out = rawText.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        let out = rawText
+          .replace(/\r\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          // Never leave stray spaces around inline middle dots (· / • / ・)
+          .replace(/[ \t]*([·•・])[ \t]*/g, '$1')
+          .trim();
         if (dom.optAutoFix.checked) {
           const pairs = parseReplaceRules(dom.rulesTextarea.value);
           for (const [from, to] of pairs) {
@@ -1672,7 +1681,8 @@
           return 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
         };
         const bgLuma = (cornerLuma(0, 0) + cornerLuma(w - 1, 0) + cornerLuma(0, h - 1) + cornerLuma(w - 1, h - 1)) / 4;
-        const inkThresh = bgLuma < 128 ? 35 : 50;
+        // High threshold on white enhanced canvas ignores faint gray semi-transparent game background streaks
+        const inkThresh = bgLuma < 128 ? 45 : 95;
 
         // 1. Measure row ink profile, excluding full-width horizontal UI border lines (>78% width)
         const rowCounts = new Int32Array(nh);
@@ -1974,7 +1984,17 @@
         return lines
           .map((line) => {
             line.items.sort((a, b) => a.minX - b.minX);
-            return line.items.map((x) => x.text).join(' ');
+            let joined = '';
+            for (const part of line.items) {
+              if (!joined) {
+                joined = part.text;
+              } else if (/[·•・]$/.test(joined) || /^[·•・]/.test(part.text)) {
+                joined += part.text;
+              } else {
+                joined += ' ' + part.text;
+              }
+            }
+            return joined;
           })
           .join('\n');
       }
